@@ -24,9 +24,10 @@ Entorno verificado para este trabajo: Flutter 3.50.3 / Dart 3.14.3, Temurin JDK 
 flutter pub get
 flutter test
 flutter analyze
-flutter build apk --release
+flutter build apk --release --target-platform android-arm,android-arm64
 ```
 
 Resultado: `build/app/outputs/flutter-apk/app-release.apk`. El paquete es `com.daniepusb.mudanza`, versión `0.1.0+1`. **Solo APK de prueba:** la plantilla Gradle firma `release` con la clave local *debug*, no una clave privada de distribución. No publicarlo en una tienda; para instalar una compilación futura con otra firma puede ser necesario desinstalar esta PoC (con la consiguiente pérdida del inventario local). Comprueba la firma y los permisos del APK antes de instalar.
+El APK de prueba está destinado a teléfonos **ARM de 32 o 64 bits**, no a emuladores x86_64. La selección de ABI de Gradle restringe las bibliotecas nativas a las dos arquitecturas ARM.
 
 La cobertura automatizada incluye cálculo de escala/volumen, inventario, persistencia, límites y validación de imágenes, URL HTTPS y flujos de interfaz. **Falta validación presencial** en Android de instalación, cámara, galería, red y precisión; esos resultados no se infieren de los tests de Flutter. Consulta la ficha canónica [`../_project.md`](../_project.md) y el diseño [`../DAS.md`](../DAS.md).

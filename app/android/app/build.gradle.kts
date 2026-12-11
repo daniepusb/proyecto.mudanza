@@ -9,6 +9,12 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    packaging {
+        // Some AndroidX dependencies bundle x86_64 JNI even when Flutter is
+        // compiled for ARM only. Avoid advertising an incomplete x86_64 APK.
+        jniLibs.excludes.add("**/x86_64/**")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -17,6 +23,8 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.daniepusb.mudanza"
+        // The test APK is intended for physical ARM Android phones, not x86 emulators.
+        ndk { abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a")) }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
