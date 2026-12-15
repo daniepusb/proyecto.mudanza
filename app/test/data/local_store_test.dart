@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -77,7 +76,7 @@ void main() {
     },
   );
 
-  test('removes EXIF GPS data from selected and downloaded JPEGs', () async {
+  test('removes EXIF GPS data from selected JPEGs', () async {
     // APP1 Exif/TIFF with a GPSLatitude IFD (37°46′22″).
     final gpsExif = base64Decode(
       '/+EATEV4aWYAAElJKgAIAAAAAQAliAQAAQAAABoAAAAAAAAAAQACAAUAAwAAACwAAAAAAAAAJQAAAAEAAAAuAAAAAQAAABYAAAABAAAA',
@@ -99,24 +98,6 @@ void main() {
     expect(latin1.decode(stored).contains('Exif'), isFalse);
     expect(await _rgbaPixels(stored), await _rgbaPixels(withGps));
     expect(await source.readAsBytes(), withGps);
-
-    final client = _FakeHttpClient(
-      status: HttpStatus.ok,
-      contentType: 'image/jpeg',
-      chunks: [withGps],
-    );
-    final downloader = LocalStore(
-      supportDirectory: () async => supportDirectory,
-      lookup: (_) async => [InternetAddress('8.8.8.8')],
-      httpClient: () => client,
-    );
-    final downloadedPath = await downloader.downloadImage(
-      'https://images.example.com/photo.jpg',
-    );
-    final downloaded = await File(downloadedPath).readAsBytes();
-    expect(downloadedPath, endsWith('.png'));
-    expect(latin1.decode(downloaded).contains('Exif'), isFalse);
-    expect(await _rgbaPixels(downloaded), await _rgbaPixels(withGps));
   });
 
   test('rejects marker-only JPEGs before creating a stored image', () async {
@@ -298,296 +279,35 @@ void main() {
     },
   );
 
-  test('rejects non-HTTPS, credentials, and IP-literal image URLs', () async {
-    final store = LocalStore(supportDirectory: () async => supportDirectory);
-    for (final url in [
-      'http://example.com/photo.png',
-      'file:///etc/passwd',
-      'https://user:pass@example.com/photo.png',
-      'https://93.184.216.34/photo.png',
-      'https://127.0.0.1/photo.png',
-      'https://[::1]/photo.png',
-      'https://localhost/photo.png',
-    ]) {
-      await expectLater(
-        store.downloadImage(url),
-        throwsArgumentError,
-        reason: url,
-      );
-    }
-  });
-
-  test('rejects DNS answers containing any private or LAN address', () async {
-    for (final blocked in [
-      '127.0.0.1',
-      '10.2.3.4',
-      '172.16.0.9',
-      '192.168.1.1',
-      '169.254.169.254',
-      '100.64.1.1',
-      '::1',
-      'fc00::1',
-      'fe80::1',
-      '::ffff:127.0.0.1',
-    ]) {
-      final store = LocalStore(
-        supportDirectory: () async => supportDirectory,
-        lookup: (_) async => [
-          InternetAddress('8.8.8.8'),
-          InternetAddress(blocked),
-        ],
-      );
-      await expectLater(
-        store.downloadImage('https://images.example.com/photo.png'),
-        throwsArgumentError,
-        reason: blocked,
-      );
-    }
-  });
-
-  test('rejects special-purpose DNS answers before opening a client', () async {
-    for (final blocked in [
-      '2001:2::1', // IPv6 benchmarking (within IETF reservations)
-      '2001:20::1', // ORCHIDv2
-      '3fff::1', // IPv6 documentation
-      '192.0.0.1', // IETF protocol assignments
-      '192.0.0.9', // conservative: deny the whole assigned block
-      '192.31.196.1', // AS112 anycast
-      '192.52.193.1', // AMT anycast
-      '192.175.48.1', // AS112 anycast
-    ]) {
-      final store = LocalStore(
-        supportDirectory: () async => supportDirectory,
-        lookup: (_) async => [
-          InternetAddress('8.8.8.8'),
-          InternetAddress(blocked),
-        ],
-        httpClient: () => throw StateError('Blocked DNS must not connect'),
-      );
-      await expectLater(
-        store.downloadImage('https://images.example.com/photo.png'),
-        throwsArgumentError,
-        reason: blocked,
-      );
-    }
-  });
-
-  test('rejects AS112-v6 special-purpose DNS answers', () async {
-    final store = LocalStore(
-      supportDirectory: () async => supportDirectory,
-      lookup: (_) async => [
-        InternetAddress('8.8.8.8'),
-        InternetAddress('2620:4f:8000::1'),
-      ],
-      httpClient: () => throw StateError('Blocked DNS must not connect'),
-    );
-    await expectLater(
-      store.downloadImage('https://images.example.com/photo.png'),
-      throwsArgumentError,
-    );
-  });
-
-  test('downloads direct HTTPS PNG with the same pixels', () async {
-    final client = _FakeHttpClient(
-      status: HttpStatus.ok,
-      contentType: 'image/png',
-      chunks: [png.sublist(0, 20), png.sublist(20)],
-    );
-    final store = LocalStore(
-      supportDirectory: () async => supportDirectory,
-      lookup: (_) async => [InternetAddress('8.8.8.8')],
-      httpClient: () => client,
-    );
-
-    final savedPath = await store.downloadImage(
-      'https://images.example.com/photo?token=abc',
-    );
-
-    expect(client.requested?.host, 'images.example.com');
-    expect(savedPath, endsWith('.png'));
-    expect(
-      await _rgbaPixels(await File(savedPath).readAsBytes()),
-      await _rgbaPixels(png),
-    );
-  });
-
   test(
-    'refuses redirects and HTTP errors even when body resembles an image',
+    'legacy URL-origin local copy opens without any download path',
     () async {
-      for (final status in [301, 302, 307, 308, 404, 500]) {
-        final client = _FakeHttpClient(
-          status: status,
-          contentType: 'image/png',
-          chunks: [png],
-        );
-        final store = LocalStore(
-          supportDirectory: () async => supportDirectory,
-          lookup: (_) async => [InternetAddress('8.8.8.8')],
-          httpClient: () => client,
-        );
-        await expectLater(
-          store.downloadImage('https://images.example.com/photo.png'),
-          throwsA(isA<HttpException>()),
-          reason: '$status',
-        );
-        expect(
-          await Directory('${supportDirectory.path}/furniture_images').exists(),
-          isFalse,
-        );
-      }
-    },
-  );
-
-  test(
-    'refuses web pages and image MIME that disagrees with image bytes',
-    () async {
-      for (final contentType in ['text/html', 'image/jpeg']) {
-        final client = _FakeHttpClient(
-          status: HttpStatus.ok,
-          contentType: contentType,
-          chunks: [png],
-        );
-        final store = LocalStore(
-          supportDirectory: () async => supportDirectory,
-          lookup: (_) async => [InternetAddress('8.8.8.8')],
-          httpClient: () => client,
-        );
-
-        await expectLater(
-          store.downloadImage('https://images.example.com/photo.png'),
-          throwsFormatException,
-          reason: contentType,
-        );
-        expect(
-          await Directory('${supportDirectory.path}/furniture_images').exists(),
-          isFalse,
-        );
-      }
-    },
-  );
-
-  test(
-    'refuses oversized advertised downloads before reading the body',
-    () async {
-      final client = _FakeHttpClient(
-        status: HttpStatus.ok,
-        contentType: 'image/png',
-        declaredLength: 5 * 1024 * 1024 + 1,
-        chunks: [png],
-      );
-      final store = LocalStore(
-        supportDirectory: () async => supportDirectory,
-        lookup: (_) async => [InternetAddress('8.8.8.8')],
-        httpClient: () => client,
-      );
-
-      await expectLater(
-        store.downloadImage('https://images.example.com/photo.png'),
-        throwsFormatException,
-      );
-      expect(
-        await Directory('${supportDirectory.path}/furniture_images').exists(),
-        isFalse,
-      );
-    },
-  );
-
-  test('bounds a streamed download without Content-Length', () async {
-    final oversized = [
-      ...png.sublist(0, png.length - 12),
-      ...List<int>.filled(5 * 1024 * 1024, 0),
-      ...png.sublist(png.length - 12),
-    ];
-    final client = _FakeHttpClient(
-      status: HttpStatus.ok,
-      contentType: 'image/png',
-      chunks: [oversized.sublist(0, 40), oversized.sublist(40)],
-    );
-    final store = LocalStore(
-      supportDirectory: () async => supportDirectory,
-      lookup: (_) async => [InternetAddress('8.8.8.8')],
-      httpClient: () => client,
-    );
-
-    await expectLater(
-      store.downloadImage('https://images.example.com/photo.png'),
-      throwsFormatException,
-    );
-    expect(
-      await Directory('${supportDirectory.path}/furniture_images').exists(),
-      isFalse,
-    );
-  });
-
-  test(
-    'pins the public DNS answer at socket connection and disables proxies',
-    () async {
-      final client = _FakeHttpClient(
-        status: HttpStatus.ok,
-        contentType: 'image/png',
-        chunks: [png],
-      );
-      final store = LocalStore(
-        supportDirectory: () async => supportDirectory,
-        lookup: (_) async => [InternetAddress('8.8.8.8')],
-        httpClient: () => client,
-      );
-      final uri = Uri.parse('https://images.example.com/photo.png');
-      await store.downloadImage(uri.toString());
-
-      expect(client.findProxy!(uri), 'DIRECT');
-      expect(client.autoUncompress, isFalse);
-      expect(client.lastRequest!.followRedirects, isFalse);
-      expect(client.lastRequest!.maxRedirects, 0);
-      expect(client.connectionFactory, isNotNull);
-      final factory = client.connectionFactory!;
-      await expectLater(factory(uri, 'proxy.local', 8080), throwsStateError);
-      await expectLater(
-        factory(Uri.parse('https://other.example.com/photo.png'), null, null),
-        throwsStateError,
-      );
-      InternetAddress? connectedAddress;
-      await IOOverrides.runZoned<Future<void>>(
-        () async {
-          await expectLater(factory(uri, null, null), throwsStateError);
-        },
-        socketStartConnect:
-            (host, port, {sourceAddress, sourcePort = 0}) async {
-              connectedAddress = host as InternetAddress;
-              expect(port, 443);
-              throw StateError('Test intercepted the socket before connecting');
-            },
-      );
-      expect(connectedAddress?.address, '8.8.8.8');
-    },
-  );
-
-  testWidgets('times out a stalled HTTPS request', (tester) async {
-    final client = _FakeHttpClient(
-      status: HttpStatus.ok,
-      contentType: 'image/png',
-      chunks: [png],
-      hangOnGet: true,
-    );
-    final store = LocalStore(
-      supportDirectory: () async => supportDirectory,
-      lookup: (_) async => [InternetAddress('8.8.8.8')],
-      httpClient: () => client,
-    );
-    Object? failure;
-    store
-        .downloadImage('https://images.example.com/photo.png')
-        .then<void>(
-          (_) {},
-          onError: (Object error) {
-            failure = error;
+      final directory = await Directory(
+        '${supportDirectory.path}/furniture_images',
+      ).create();
+      final historical = File('${directory.path}/historical.png');
+      await historical.writeAsBytes(png);
+      SharedPreferences.setMockInitialValues({
+        'furniture_items': jsonEncode([
+          {
+            'id': 'old',
+            'name': 'Armario',
+            'widthCm': 100.0,
+            'heightCm': 180.0,
+            'depthCm': 60.0,
+            'imagePath': historical.path,
+            'isEstimated': false,
           },
-        );
-
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 11));
-    expect(failure, isA<TimeoutException>());
-  });
+        ]),
+      });
+      final store = LocalStore(supportDirectory: () async => supportDirectory);
+      final loaded = await store.loadItems();
+      expect(loaded.single.imagePath, historical.path);
+      expect(await File(loaded.single.imagePath!).readAsBytes(), png);
+      await store.saveItems(loaded);
+      expect((await store.loadItems()).single.imagePath, historical.path);
+    },
+  );
 
   test('remembers the last chosen reference across store instances', () async {
     final store = LocalStore();
@@ -652,116 +372,4 @@ Future<Uint8List> _rgbaPixels(Uint8List encoded) async {
   } finally {
     buffer.dispose();
   }
-}
-
-class _FakeHttpClient implements HttpClient {
-  _FakeHttpClient({
-    required this.status,
-    required this.contentType,
-    required this.chunks,
-    this.declaredLength = -1,
-    this.hangOnGet = false,
-  });
-
-  final int status;
-  final String contentType;
-  final List<List<int>> chunks;
-  final int declaredLength;
-  final bool hangOnGet;
-  Uri? requested;
-  _FakeRequest? lastRequest;
-
-  @override
-  String Function(Uri)? findProxy;
-  @override
-  bool autoUncompress = true;
-  @override
-  Duration? connectionTimeout;
-  @override
-  Future<ConnectionTask<Socket>> Function(Uri, String?, int?)?
-  connectionFactory;
-  @override
-  void close({bool force = false}) {}
-
-  @override
-  Future<HttpClientRequest> getUrl(Uri url) async {
-    requested = url;
-    if (hangOnGet) return Completer<HttpClientRequest>().future;
-    lastRequest = _FakeRequest(
-      _FakeResponse(status, contentType, chunks, contentLength: declaredLength),
-    );
-    return lastRequest!;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _FakeRequest implements HttpClientRequest {
-  _FakeRequest(this.response);
-  final HttpClientResponse response;
-
-  @override
-  bool followRedirects = true;
-  @override
-  int maxRedirects = 5;
-
-  @override
-  Future<HttpClientResponse> close() async => response;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _FakeResponse implements HttpClientResponse {
-  _FakeResponse(
-    this.statusCode,
-    String contentType,
-    this.chunks, {
-    this.contentLength = -1,
-  }) : headers = _FakeHeaders(contentType);
-
-  @override
-  final int statusCode;
-  @override
-  final int contentLength;
-  @override
-  final HttpHeaders headers;
-  final List<List<int>> chunks;
-
-  @override
-  Stream<List<int>> timeout(
-    Duration timeLimit, {
-    void Function(EventSink<List<int>>)? onTimeout,
-  }) =>
-      Stream<List<int>>.fromIterable(chunks)
-          .timeout(timeLimit, onTimeout: onTimeout);
-
-  @override
-  StreamSubscription<List<int>> listen(
-    void Function(List<int>)? onData, {
-    Function? onError,
-    void Function()? onDone,
-    bool? cancelOnError,
-  }) => Stream<List<int>>.fromIterable(chunks).listen(
-    onData,
-    onError: onError,
-    onDone: onDone,
-    cancelOnError: cancelOnError,
-  );
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-class _FakeHeaders implements HttpHeaders {
-  _FakeHeaders(this.mime);
-  final String mime;
-
-  @override
-  String? value(String name) =>
-      name.toLowerCase() == HttpHeaders.contentTypeHeader ? mime : null;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

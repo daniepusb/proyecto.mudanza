@@ -14,17 +14,10 @@ import '../domain/measurement.dart';
 /// Local inventory and image storage. Imported photos are decoded to PNG
 /// pixels without source metadata; visible sensitive details remain visible.
 class LocalStore {
-  LocalStore({
-    Future<Directory> Function()? supportDirectory,
-    Future<List<InternetAddress>> Function(String)? lookup,
-    HttpClient Function()? httpClient,
-  }) : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory,
-       _lookup = lookup ?? InternetAddress.lookup,
-       _httpClient = httpClient ?? HttpClient.new;
+  LocalStore({Future<Directory> Function()? supportDirectory})
+    : _supportDirectory = supportDirectory ?? getApplicationSupportDirectory;
 
   final Future<Directory> Function() _supportDirectory;
-  final Future<List<InternetAddress>> Function(String) _lookup;
-  final HttpClient Function() _httpClient;
   static const _maxImageBytes = 5_000_000;
   // Lossless, metadata-free PNG can be much larger than the JPEG supplied
   // by a phone. Keep a separate bounded limit for the private stored copy.
@@ -165,140 +158,6 @@ class LocalStore {
       rethrow;
     }
     return target.path;
-  }
-
-  /// Only explicitly requested public HTTPS images are downloaded. Both
-  /// selected and downloaded images are stored as metadata-free PNG pixels.
-  /// Visible sensitive details remain visible.
-  Future<String> downloadImage(String url) async {
-    final uri = Uri.tryParse(url);
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        !uri.host.contains('.') ||
-        uri.userInfo.isNotEmpty ||
-        uri.authority.contains('@') ||
-        uri.hasFragment ||
-        InternetAddress.tryParse(uri.host) != null ||
-        !RegExp(r'^[a-zA-Z0-9.-]+$').hasMatch(uri.host)) {
-      throw ArgumentError.value(
-        url,
-        'url',
-        'A public HTTPS image URL is required',
-      );
-    }
-    final addresses = await _lookup(uri.host)
-        .timeout(const Duration(seconds: 5));
-    if (addresses.isEmpty || !addresses.every(_isPublicAddress)) {
-      throw ArgumentError.value(url, 'url', 'Destination is not public');
-    }
-    final client = _httpClient();
-    client.findProxy = (_) => 'DIRECT';
-    client.autoUncompress = false;
-    client.connectionTimeout = const Duration(seconds: 10);
-    // Pin the validated numeric address on the actual TCP connection. TLS
-    // still uses the original hostname for SNI and certificate verification.
-    client.connectionFactory = (target, proxyHost, proxyPort) async {
-      if (proxyHost != null ||
-          target.host != uri.host ||
-          target.scheme != 'https') {
-        throw StateError('Unexpected connection destination');
-      }
-      final task = await Socket.startConnect(addresses.first, target.port);
-      final secureSocket = task.socket.then((raw) async {
-        try {
-          return await SecureSocket.secure(raw, host: uri.host);
-        } catch (_) {
-          raw.destroy();
-          rethrow;
-        }
-      });
-      return ConnectionTask.fromSocket<Socket>(secureSocket, task.cancel);
-    };
-    try {
-      final bytes = await _fetchImage(
-        client,
-        uri,
-      ).timeout(const Duration(seconds: 20));
-      return await _persistImage(bytes);
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  static Future<Uint8List> _fetchImage(HttpClient client, Uri uri) async {
-    final request = await client
-        .getUrl(uri)
-        .timeout(const Duration(seconds: 10));
-    request.followRedirects = false;
-    request.maxRedirects = 0;
-    final response = await request.close().timeout(const Duration(seconds: 10));
-    if (response.statusCode != HttpStatus.ok) {
-      throw HttpException(
-        'Image request failed: HTTP ${response.statusCode}',
-        uri: uri,
-      );
-    }
-    final mime = response.headers
-        .value(HttpHeaders.contentTypeHeader)
-        ?.split(';')
-        .first
-        .trim()
-        .toLowerCase();
-    final expected = switch (mime) {
-      'image/png' => 'png',
-      'image/jpeg' => 'jpg',
-      _ => throw const FormatException('Expected a direct PNG/JPEG response'),
-    };
-    if (response.contentLength > _maxImageBytes) {
-      throw const FormatException('Image exceeds 5 MB');
-    }
-    final bytes = await _readBounded(
-      response.timeout(const Duration(seconds: 10)),
-    );
-    if (_imageExtension(bytes) != expected) {
-      throw const FormatException(
-        'Image type differs from response content type',
-      );
-    }
-    return bytes;
-  }
-
-  static bool _isPublicAddress(InternetAddress address) {
-    final b = address.rawAddress;
-    if (address.type == InternetAddressType.IPv4) {
-      final a = b[0], second = b[1], third = b[2];
-      return a != 0 &&
-          a != 10 &&
-          a != 127 &&
-          a < 224 &&
-          !(a == 100 && second >= 64 && second <= 127) &&
-          !(a == 169 && second == 254) &&
-          !(a == 172 && second >= 16 && second <= 31) &&
-          !(a == 192 && second == 168) &&
-          !(a == 192 && second == 0 && (third == 0 || third == 2)) &&
-          !(a == 192 && second == 31 && third == 196) &&
-          !(a == 192 && second == 52 && third == 193) &&
-          !(a == 192 && second == 175 && third == 48) &&
-          !(a == 192 && second == 88 && third == 99) &&
-          !(a == 198 &&
-              (second == 18 || second == 19 || second == 51 && third == 100)) &&
-          !(a == 203 && second == 0 && third == 113);
-    }
-    // Fail closed on IETF allocations, documentation, and transition ranges.
-    return address.type == InternetAddressType.IPv6 &&
-        b[0] >= 0x20 &&
-        b[0] <= 0x3f &&
-        !(b[0] == 0x20 && b[1] == 0x02) && // 6to4
-        !(b[0] == 0x20 && b[1] == 0x01 && b[2] < 0x02) &&
-        !(b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8) &&
-        !(b[0] == 0x26 &&
-            b[1] == 0x20 &&
-            b[2] == 0x00 &&
-            b[3] == 0x4f &&
-            b[4] == 0x80 &&
-            b[5] == 0x00) && // AS112-v6 direct delegation
-        !(b[0] == 0x3f && b[1] == 0xff && b[2] < 0x10);
   }
 
   Future<void> deleteImage(String path) async {

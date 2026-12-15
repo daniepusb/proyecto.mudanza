@@ -1,7 +1,7 @@
 name: mudanza
 description: "Prueba de concepto Android para inventario y medidas locales de mudanza."
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.3.0+3
 
 environment:
   sdk: ^3.14.3
@@ -9,6 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  camera: ^0.12.2
   image_picker: ^1.2.4
   material_ui: ^1.1.0
   path_provider: ^2.1.6
